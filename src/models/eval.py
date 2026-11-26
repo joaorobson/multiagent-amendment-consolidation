@@ -1,5 +1,10 @@
 from pydantic import BaseModel, Field, computed_field
+from enum import Enum
 
+
+class ModoAvaliacao(str, Enum):
+    END_TO_END = "End-to-end"
+    STEP_BY_STEP = "Step-by-step"
 
 class Criterio(BaseModel):
     justificativa: str = Field(

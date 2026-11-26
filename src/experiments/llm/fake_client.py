@@ -1,5 +1,18 @@
-from models import StatusEmenda, MudancaEmenda, TipoMudancaEmenda, DeliberacaoEmenda, DeliberacoesEmenda, MudancasEmenda
-from .prompts import SYSTEM_PROMPT_APLICACAO_EMENDAS, SYSTEM_PROMPT_EXTRACAO_EMENDAS_RELATORIO
+from models import (StatusEmenda, DeliberacaoEmenda, DeliberacoesEmenda,
+    AvaliacaoLLM,
+    Criterio,
+    DeliberacaoEmenda,
+    DeliberacoesEmenda,
+    AlteracaoDispositivo,
+    AlteracoesDispositivo,
+    StatusEmenda,
+    TipoAlteracao,
+)
+from .prompts import (
+    LLM_AS_A_JUDGE_SYSTEM_PROMPT,
+    SYSTEM_PROMPT_EXTRACAO_ALTERACOES_EMENDA,
+    SYSTEM_PROMPT_EXTRACAO_EMENDAS_RELATORIO,
+)
 from .base import BaseLLMClient
 from typing import Optional, Type, T, Any
 
@@ -19,38 +32,53 @@ class FakeLLMClient(BaseLLMClient):
         if system_prompt == SYSTEM_PROMPT_EXTRACAO_EMENDAS_RELATORIO:
             return DeliberacoesEmenda(deliberacoes=[
                 DeliberacaoEmenda(
-                    id_emenda=1,
+                    num_emenda=1,
                     status=StatusEmenda.APROVADA_PARCIALMENTE,
                     justificativa="Acolhida parcialmente para incorporar rotas acessíveis e sinalização adequada, sem impor exigências gerais relativas a sanitários e demais instalações, consideradas as características de cada equipamento público.",
                 ),
                 DeliberacaoEmenda(
-                    id_emenda=2,
+                    num_emenda=2,
                     status=StatusEmenda.REJEITADA,
                     justificativa="A ampliação para estabelecimentos privados poderia comprometer a focalização dos recursos públicos e exigiria critérios adicionais de seleção e fiscalização.",
                 ),
                 DeliberacaoEmenda(
-                    id_emenda=3,
+                    num_emenda=3,
                     status=StatusEmenda.APROVADA,
                     justificativa="A priorização de Municípios de pequeno porte e localidades vulneráveis permite distribuir os recursos de forma mais equilibrada, direcionando-os às localidades com maiores necessidades.",
                 ),
                 DeliberacaoEmenda(
-                    id_emenda=4,
+                    num_emenda=4,
                     status=StatusEmenda.REJEITADA,
                     justificativa="A transferência direta e a flexibilização dos mecanismos de acompanhamento comprometeriam a definição de responsabilidades e o controle da aplicação dos recursos públicos.",
                 ),
                 DeliberacaoEmenda(
-                    id_emenda=5,
+                    num_emenda=5,
                     status=StatusEmenda.APROVADA,
                     justificativa="A divulgação de informações sobre projetos, recursos e execução fortalece a transparência, o controle social e a eficiência administrativa.",
                 ),
+                DeliberacaoEmenda(
+                    num_emenda=10,
+                    status=StatusEmenda.APROVADA,
+                    justificativa="Amplia a capacidade de cofinanciamento federativo ao permitir aportes de fundos públicos estaduais, distritais e municipais sem criar despesa obrigatória para a União.",
+                ),
+                DeliberacaoEmenda(
+                    num_emenda=11,
+                    status=StatusEmenda.APROVADA,
+                    justificativa="Articula a modernização física dos espaços com ações de capacitação em gestão, higiene e formalização para comerciantes e permissionários locais.",
+                ),
+                DeliberacaoEmenda(
+                    num_emenda=12,
+                    status=StatusEmenda.REJEITADA,
+                    justificativa="A supressão do parágrafo único do art. 6º enfraqueceria a objetividade dos critérios de priorização para Municípios de pequeno porte e localidades mais vulneráveis.",
+                ),
             ])
 
-        elif system_prompt == SYSTEM_PROMPT_APLICACAO_EMENDAS:
+        elif system_prompt == SYSTEM_PROMPT_EXTRACAO_ALTERACOES_EMENDA:
             if user_prompt == "1":
-                return MudancasEmenda(
+                return AlteracoesDispositivo(
                     mudancas=[
-                        MudancaEmenda(
-                            tipo=TipoMudancaEmenda.ADITIVA,
+                        AlteracaoDispositivo(
+                            tipo=TipoAlteracao.ADITIVA,
                             id_lexml="art4",  # ID do dispositivo de referência após o qual o Art. 4º-A será inserido
                             paragrafos_xhtml=[
                                 "Art. 4º-A. Os projetos de modernização apoiados pelo Programa deverão contemplar medidas destinadas a garantir condições adequadas de acessibilidade às pessoas com deficiência ou mobilidade reduzida.",
@@ -62,17 +90,17 @@ class FakeLLMClient(BaseLLMClient):
                         )
                     ])
             elif user_prompt == "3":
-                return MudancasEmenda(
+                return AlteracoesDispositivo(
                     mudancas=[
-                    MudancaEmenda(
-                        tipo=TipoMudancaEmenda.MODIFICATIVA,
+                    AlteracaoDispositivo(
+                        tipo=TipoAlteracao.MODIFICATIVA,
                         id_lexml="art6_cpt_inc5",
                         paragrafos_xhtml=[
                             "V - prioridade para projetos apresentados por Municípios de pequeno porte e por localidades que apresentem indicadores de maior vulnerabilidade socioeconômica.",
                         ],
                     ),
-                    MudancaEmenda(
-                        tipo=TipoMudancaEmenda.ADITIVA,
+                    AlteracaoDispositivo(
+                        tipo=TipoAlteracao.ADITIVA,
                         id_lexml="art6",
                         paragrafos_xhtml=[
                             "Parágrafo único. Na aplicação do critério previsto no inciso VI, deverão ser considerados, entre outros fatores, o porte populacional do Município, os indicadores sociais e econômicos disponíveis e a necessidade de recuperação da infraestrutura dos equipamentos públicos abrangidos pelo Programa.",
@@ -80,10 +108,10 @@ class FakeLLMClient(BaseLLMClient):
                     ),
                     ])
             elif user_prompt == "5":
-                 return MudancasEmenda(
+                 return AlteracoesDispositivo(
                     mudancas=[
-                        MudancaEmenda(
-                            tipo=TipoMudancaEmenda.ADITIVA,
+                        AlteracaoDispositivo(
+                            tipo=TipoAlteracao.ADITIVA,
                             id_lexml="art9",  # ID do dispositivo de referência após o qual o Art. 9º-A será inserido
                             paragrafos_xhtml=[
                                 "Art. 9º-A. O órgão federal responsável pela coordenação do Programa deverá assegurar a transparência e a publicidade das informações relativas aos projetos apoiados.",
@@ -100,3 +128,70 @@ class FakeLLMClient(BaseLLMClient):
                         )
                     ]
                  )
+            elif user_prompt == "10":
+                return AlteracoesDispositivo(
+                    mudancas=[
+                        AlteracaoDispositivo(
+                            tipo=TipoAlteracao.MODIFICATIVA,
+                            id_lexml="art8_cpt_inc3",
+                            paragrafos_xhtml=[
+                                "III – doações e contribuições de pessoas físicas ou jurídicas;",
+                            ],
+                        ),
+                        AlteracaoDispositivo(
+                            tipo=TipoAlteracao.MODIFICATIVA,
+                            id_lexml="art8_cpt_inc4",
+                            paragrafos_xhtml=[
+                                "IV – outras fontes previstas em lei; e",
+                            ],
+                        ),
+                        AlteracaoDispositivo(
+                            tipo=TipoAlteracao.ADITIVA,
+                            id_lexml="art8_cpt_inc4",
+                            paragrafos_xhtml=[
+                                "V – recursos oriundos de fundos públicos estaduais, distritais e municipais destinados ao desenvolvimento econômico, urbano ou regional, observada a legislação específica de cada ente federativo.",
+                            ],
+                        ),
+                    ]
+                )
+            elif user_prompt == "11":
+                return AlteracoesDispositivo(
+                    mudancas=[
+                        AlteracaoDispositivo(
+                            tipo=TipoAlteracao.ADITIVA,
+                            id_lexml="art10",
+                            paragrafos_xhtml=[
+                                "Art. 10-A. O Programa Nacional de Modernização de Feiras e Mercados Públicos promoverá ações de capacitação técnica e gerencial destinadas aos feirantes, permissionários, trabalhadores e gestores dos equipamentos públicos apoiados.",
+                                "Parágrafo único. As ações de que trata o caput contemplarão, prioritariamente:",
+                                "I – boas práticas de manipulação, higiene, armazenamento e conservação de alimentos;",
+                                "II – gestão financeira, formalização de empreendimentos e organização associativa; e",
+                                "III – atendimento ao público, acessibilidade e uso de ferramentas digitais de comercialização.",
+                            ],
+                        )
+                    ]
+                )
+
+        elif system_prompt == LLM_AS_A_JUDGE_SYSTEM_PROMPT:
+            return AvaliacaoLLM(
+                fidelidade_normativa=Criterio(
+                    justificativa="O texto gerado preserva o sentido jurídico e as remissões da referência.",
+                    nota=5,
+                ),
+                completude_consolidacao=Criterio(
+                    justificativa="Todas as emendas aprovadas foram incorporadas; pequena divergência redacional em um inciso.",
+                    nota=4,
+                ),
+                preservacao_inalterados=Criterio(
+                    justificativa="Dispositivos não alterados permaneceram intactos.",
+                    nota=5,
+                ),
+                integridade_estrutural=Criterio(
+                    justificativa="Hierarquia de artigos, parágrafos e incisos mantida corretamente.",
+                    nota=5,
+                ),
+                tecnica_legislativa=Criterio(
+                    justificativa="Pequeno desvio de pontuação/formatação em relação à referência.",
+                    nota=4,
+                ),
+                resumo_erros="Pequena divergência redacional e de pontuação (resposta mockada).",
+            )

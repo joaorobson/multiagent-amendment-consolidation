@@ -1,3 +1,4 @@
 from .proposicao import Proposicao, Relatorio
-from .emenda import Emenda, MudancaEmenda, TipoMudancaEmenda, DeliberacaoEmenda, DeliberacoesEmenda, StatusEmenda, MudancasEmenda
-from .eval import AvaliacaoLLM, Criterio
+from .emenda import Emenda, DeliberacaoEmenda, DeliberacoesEmenda, StatusEmenda
+from .eval import AvaliacaoLLM, Criterio, ModoAvaliacao
+from .alteracao_dispositivo import AlteracaoDispositivo, TipoAlteracao, AlteracoesDispositivo

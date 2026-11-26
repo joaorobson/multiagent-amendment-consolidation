@@ -7,7 +7,7 @@ Analisar o relatório legislativo fornecido e extrair, de forma exaustiva e prec
 ### Regras de Análise e Extração
 1. **Completude e Ordenação:**
    - Identifique todas as emendas mencionadas no relatório, cruzando a lista inicial da seção de *Relatório* com as análises do *Voto do Relator* e os itens da *Conclusão do Voto*.
-   - Retorne os registros ordenados de forma crescente pelo número da emenda (`id_emenda`).
+   - Retorne os registros ordenados de forma crescente pelo número da emenda (`num_emenda`).
 
 2. **Hierarquia Decisória (Prevalência da Conclusão):**
    - Baseie o `status` final estritamente no desfecho consolidado na seção **Conclusão do Voto** (e na análise de **Mérito**).
@@ -30,7 +30,7 @@ Analisar o relatório legislativo fornecido e extrair, de forma exaustiva e prec
 """
 
 
-SYSTEM_PROMPT_APLICACAO_EMENDAS = """Você é um especialista em técnica legislativa brasileira e no padrão LexML.
+SYSTEM_PROMPT_EXTRACAO_ALTERACOES_EMENDA = """Você é um especialista em técnica legislativa brasileira e no padrão LexML.
 
 Sua tarefa é analisar o XML LexML de uma proposição (texto inicial) e o texto de uma emenda aprovada (e, quando fornecida, a deliberação/justificativa do relator em caso de aprovação parcial), e traduzir a emenda em uma lista de operações estruturadas (`mudancas`) para aplicação programática na árvore XML.
 
@@ -69,6 +69,41 @@ Sua tarefa é analisar o XML LexML de uma proposição (texto inicial) e o texto
 - **Aprovação parcial:** se for fornecida uma deliberação indicando aprovação parcial, aplique **somente** os trechos efetivamente acolhidos pelo relator, descartando os trechos rejeitados.
 - **Múltiplas alterações:** se a emenda alterar ou adicionar dispositivos em pontos diferentes da árvore (ex.: adicionar um inciso e também um parágrafo único), retorne um objeto separado em `mudancas` para cada ponto de inserção/modificação.
 """
+
+SYSTEM_PROMPT_EXTRACAO_ALTERACOES_VETO = """Você é um especialista em técnica legislativa brasileira e no padrão LexML.
+
+Sua tarefa é analisar o texto de uma Mensagem de Veto Presidencial, e traduzir todos os dispositivos vetados em uma lista de operações estruturadas (`alteracoes`) para aplicação programática na árvore XML.
+
+### Regras por Tipo de Mudança
+
+1. **SUPRESSIVA (`tipo = "Supressiva"`)**
+  - Pela Constituição Federal (art. 66, § 2º), o veto presidencial nunca adiciona nem reescreve texto: ele apenas suprime dispositivos inteiros (artigo, caput, parágrafo, inciso, alínea ou anexo/tabela). Portanto, **TODAS** as operações retornadas devem ter `tipo = "Supressiva"`.
+  - `id_lexml`: deve ser o `id` EXATO do dispositivo existente no XML que foi vetado e será removido da árvore.
+  - `paragrafos_xhtml`: deve ser obrigatoriamente uma lista vazia `[]`.
+
+2. **ADITIVA e MODIFICATIVA (`tipo = "Aditiva"` ou `tipo = "Modificativa"`)**
+  - **PROIBIDAS** para vetos presidenciais. Nunca retorne operações desses tipos.
+
+### Regras Obrigatórias para `id_lexml` e Granularidade do Veto
+- **Nunca invente `id_lexml`:** copie exatamente um atributo `id="..."` que exista no XML fornecido.
+- **Dispositivos internos a blocos `<Alteracao>` ("na parte em que inclui/altera..."):**
+  - Quando o veto incidir apenas sobre parte de um artigo modificador (ex.: *"Art. 2º do Projeto de Lei, na parte em que inclui os incisos IV e V no caput do art. 7º da Lei nº 12.300..."*), **NÃO** use o `id` do artigo inteiro do projeto (`art2`). Localize os nós específicos dentro de `<Alteracao>` (ex.: `art2_cpt_alt1_art7_cpt_inc4` e `art2_cpt_alt1_art7_cpt_inc5`).
+  - Se o veto atingir o `caput` e determinados incisos de um artigo alterado (ex.: *"altera o caput e os incisos VI e VII do art. 10..."*), emita uma operação `Supressiva` para o nó `<Caput>` (ex.: `art2_cpt_alt1_art10_cpt`) e uma operação separada para cada inciso vetado, preservando eventuais incisos não vetados.
+- **Dispositivo integral do próprio projeto:**
+  - Quando o veto mencionar o dispositivo sem ressalva *"na parte em que..."* (ex.: *"Art. 9º do Projeto de Lei"* ou *"Art. 18 do Projeto de Lei de Conversão"*), utilize o `id` completo daquele artigo (ex.: `art9`, `art18`).
+  - Se mencionar apenas frações diretas do projeto (ex.: *"Incisos I e II do caput do art. 3º do Projeto de Lei"*), emita uma operação `Supressiva` para cada inciso (`art3_cpt_inc1` e `art3_cpt_inc2`).
+- **Anexos e Tabelas:**
+  - Quando o veto recair sobre um anexo ou tabela específica (ex.: *"Anexo I ao Projeto de Lei, na parte em que altera... Tabela A..."*), localize o nó correspondente mais específico existente no `<Anexo>` da árvore XML. Caso a tabela não esteja subdividida por colunas/células no XML, selecione o nó da tabela ou do anexo correspondente presente na árvore.
+- **Veto por arrastamento:**
+  - Todos os dispositivos listados nos cabeçalhos de comando da Mensagem de Veto (inclusive aqueles vetados por arrastamento) devem gerar sua respectiva operação `Supressiva`.
+- **Ignore preâmbulo e "Razões do veto":**
+  - Extraia alvos **exclusivamente** dos enunciados que identificam os dispositivos vetados. Nunca gere operações para artigos ou leis citados apenas na ementa inicial ou nos parágrafos de *"Razões do veto"* / *"Razões dos vetos"*.
+- **Veto total:**
+  - Se a mensagem comunicar veto total ao projeto, retorne uma operação `Supressiva` para cada artigo raiz presente em `<Articulacao>` (e eventuais anexos).
+- **Múltiplas supressões:**
+  - Quando um mesmo comando listar múltiplos dispositivos (ex.: *"os § 3º e § 4º"*, *"as alíneas 'a' e 'b'"*, *"os incisos I e II"*), retorne um objeto separado na lista de saída para cada `id_lexml`.
+"""
+
 
 # LLM-as-a-judge
 

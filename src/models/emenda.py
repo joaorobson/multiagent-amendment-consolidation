@@ -13,7 +13,7 @@ class StatusEmenda(str, Enum):
     NAO_APRECIADA = "Não apreciada"
 
 class DeliberacaoEmenda(BaseModel):
-    id_emenda: int = Field(description="Número identificador inteiro da emenda (ex: 1, 2, 3).")
+    num_emenda: int = Field(description="Número identificador inteiro da emenda (ex: 1, 2, 3).")
     status: Optional[StatusEmenda] = Field(
         default=None,
         description="Resultado final da deliberação do relator conforme a Conclusão do Voto."
@@ -26,30 +26,8 @@ class DeliberacaoEmenda(BaseModel):
 
 class DeliberacoesEmenda(BaseModel):
     deliberacoes: List[DeliberacaoEmenda] = Field(
-        description="Lista completa de todas as emendas deliberadas no relatório, em ordem crescente de id_emenda."
+        description="Lista completa de todas as emendas deliberadas no relatório, em ordem crescente de num_emenda."
     )
-
-class TipoMudancaEmenda(Enum):
-    ADITIVA = "Aditiva"
-    SUPRESSIVA = "Supressiva"
-    MODIFICATIVA = "Modificativa"
-
-class MudancaEmenda(BaseModel):
-    tipo: TipoMudancaEmenda = Field(
-        description="Tipo da operação na árvore XML: Aditiva, Modificativa ou Supressiva."
-    )
-    id_lexml: str = Field(
-        description="Valor EXATO do atributo 'id' presente no XML do texto inicial."
-    )
-    paragrafos_xhtml: list[str] = Field(
-        default_factory=list,
-        description="Lista de parágrafos em texto plano (vazia [] para Supressiva).",
-    )
-
-class MudancasEmenda(BaseModel):
-    mudancas: list[MudancaEmenda]
-
-
 
 class Emenda(BaseModel):
     id: int

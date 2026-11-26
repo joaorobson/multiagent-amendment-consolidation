@@ -60,10 +60,17 @@ class XMLEvaluator(BaseEvaluator):
                 formatter=formatting.DiffFormatter()
             )
             
-        return {
-            "total_acoes": len(diff_actions),
-            "total_estrutural": len(mudancas_relevantes),
-            "acoes": diff_actions,
-            "acoes_estruturais": mudancas_relevantes,
-            "relatorio_visual": relatorio_visual
+        res = {
+            "total_acoes": int(len(diff_actions)),
+            "total_estrutural": int(len(mudancas_relevantes)),
+            "acoes": [
+                {"tipo": type(acao).__name__, **acao._asdict()}
+                for acao in diff_actions
+            ],
+            "acoes_estruturais": [
+                {"tipo": type(acao).__name__, **acao._asdict()}
+                for acao in mudancas_relevantes
+            ],
+            "relatorio_visual": str(relatorio_visual or ""),
         }
+        return res

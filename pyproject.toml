@@ -17,4 +17,7 @@ dependencies = [
     "torch>=2.15.0",
     "xmldiff>=3.0",
     "openai>=3.55.0",
+    "protobuf>=7.36.2",
+    "striprtf>=0.0.35",
+    "curl-cffi>=0.17.0",
 ]
