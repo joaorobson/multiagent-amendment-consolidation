@@ -5,6 +5,7 @@ from PIL import Image, ImageSequence
 import fitz
 import pytesseract
 from striprtf.striprtf import rtf_to_text
+from docx import Document
 
 class TextExtractor:
     def __init__(
@@ -179,6 +180,27 @@ class TextExtractor:
 
         print(f"[HTML] Texto extraído ({len(text)} chars)")
         return text
+
+    def _extract_docx_text(self, filepath: str) -> str:
+        print(f"[DOCX] Processando: {filepath}")
+        doc = Document(filepath)
+        partes: list[str] = []
+
+        for p in doc.paragraphs:
+            texto = " ".join(p.text.split()).strip()
+            if texto:
+                partes.append(texto)
+
+        for table in doc.tables:
+            for row in table.rows:
+                celulas = [" ".join(cell.text.split()).strip() for cell in row.cells]
+                celulas = [c for c in celulas if c]
+                if celulas:
+                    partes.append(" | ".join(celulas))
+
+        texto_final = "\n".join(partes).strip()
+        print(f"[DOCX] Texto extraído ({len(texto_final)} chars)")
+        return texto_final
 
     def extract_text(self, filename: str, pages_to_remove: List[List[int]] = None) -> str:
         """

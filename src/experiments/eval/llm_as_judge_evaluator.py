@@ -45,6 +45,11 @@ class LLMAsAJudgeEvaluator(BaseEvaluator):
             system_prompt=LLM_AS_A_JUDGE_SYSTEM_PROMPT,
             user_prompt=user_prompt,
             response_format=AvaliacaoLLM,
+            metadata={
+                "etapa": "llm_as_a_judge",
+                "id_relatorio": -1,
+                "id_emenda": -1,
+            },
         )
         return result.model_dump()
 

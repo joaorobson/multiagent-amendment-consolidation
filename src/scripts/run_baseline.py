@@ -13,7 +13,7 @@ from experiments.eval import (
 )
 from experiments.lexml.lexml_parser_wrapper import LexMLParserWrapper
 from experiments.llm import FakeLLMClient, OpenAIClient
-from experiments.utils import SQLiteLLMCache
+from experiments.utils import SQLiteStorage
 from models import ModoAvaliacao
 
 LEXML_OPTIONS = ["--prof-epigrafe-opcional"]
@@ -51,6 +51,11 @@ def evaluate_norm(
     mode_value = mode.value if hasattr(mode, "value") else str(mode)
 
     for step_idx, prop in enumerate(norm_propositions.itertuples()):
+        baseline_manager.llm_client.set_context(
+            urn_norma=norm_row.urn,
+            id_proposicao=int(prop.id),
+            mode=mode_value,
+        )
         if mode == ModoAvaliacao.STEP_BY_STEP or step_idx == 0:
             initial_txt_path = txts_dir / "proposicoes" / "txts" / f"avulso_inicial_{prop.id}.txt"
             initial_txt = initial_txt_path.read_text(encoding="utf-8")
@@ -115,19 +120,21 @@ def evaluate_norm(
 
 def main() -> None:
     data_dir = Path("../data")
-    txts_dir = data_dir / "fake_txts"
+    txts_dir = data_dir
     out_dir = Path("../data/lexml/baseline_results")
+    dataset_dir = Path("datasets/")
 
-    normas = pd.read_parquet(data_dir / "datasets/fake/normas.parquet")
-    proposicoes = pd.read_parquet(data_dir / "datasets/fake/proposicoes.parquet")
-    emendas = pd.read_parquet(data_dir / "datasets/fake/emendas.parquet")
-    relatorios = pd.read_parquet(data_dir / "datasets/fake/relatorios.parquet")
+    normas = pd.read_parquet(data_dir / dataset_dir / "normas.parquet")
+    proposicoes = pd.read_parquet(data_dir / dataset_dir / "proposicoes.parquet")
+    emendas = pd.read_parquet(data_dir / dataset_dir / "emendas.parquet")
+    relatorios = pd.read_parquet(data_dir / dataset_dir / "relatorios.parquet")
 
     # Cliente LLM (substitua FakeLLMClient por cached_client na execução real)
-    fake_client = FakeLLMClient(responses={})
-    # raw_client = OpenAIClient(api_key=os.environ["OPENAI_API_KEY"], model="gpt-6-luna")
+    storage= SQLiteStorage(db_path=data_dir / "cache/llm_baseline.sqlite", run_id="teste")
+    fake_client = FakeLLMClient(responses={}, storage=storage)
+    raw_client = OpenAIClient(api_key=os.environ["OPENAI_API_KEY"], model="gpt-6-luna", storage=storage)
     # cached_client = SQLiteLLMCache(raw_client, db_path=data_dir / "cache/llm_baseline.sqlite")
-    llm_client = fake_client
+    llm_client = raw_client
 
     lexml_parser = LexMLParserWrapper(
         jar_path=str(data_dir / "lexml/lexml-parser-projeto-lei-1.15.8-SNAPSHOT-onejar.jar"),
@@ -146,6 +153,7 @@ def main() -> None:
 
     xml_parser = etree.XMLParser(remove_blank_text=True, encoding="utf-8")
     all_results = []
+    normas = normas[normas.urn == "urn:lex:br:federal:lei:2016-10-10;13347"]
 
     for norm in normas.itertuples():
         norm_props = proposicoes[
@@ -156,17 +164,20 @@ def main() -> None:
             continue
 
         print(f"Processando norma: {norm.urn} ({len(norm_props)} etapa(s))")
-
-        # Fase 1: Deliberação e leitura das emendas aprovadas (1x por proposição)
-        applicable_amendments_by_prop = {
-            prop.id: baseline_manager.get_applicable_amendments(
-                proposition_id=prop.id,
-                amendments_df=emendas,
-                reports_df=relatorios,
-                txts_dir=txts_dir,
+        applicable_amendments_by_prop = {}
+        for prop in norm_props.itertuples():
+            llm_client.set_context(
+                urn_norma=norm.urn,
+                id_proposicao=int(prop.id),
+                mode="deliberacao",
             )
-            for prop in norm_props.itertuples()
-        }
+            # Fase 1: Deliberação e leitura das emendas aprovadas (1x por proposição)
+            applicable_amendments_by_prop[prop.id] = baseline_manager.get_applicable_amendments(
+                    proposition_id=prop.id,
+                    amendments_df=emendas,
+                    reports_df=relatorios,
+                    txts_dir=txts_dir,
+            )
         print(applicable_amendments_by_prop)
 
         # Fase 2a: Avaliação isolada por etapa/proposição

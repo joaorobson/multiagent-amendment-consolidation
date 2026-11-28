@@ -17,6 +17,7 @@ from models import (
     AlteracoesDispositivo,
     StatusEmenda,
     TipoAlteracao,
+    Relatorio
 )
 
 
@@ -55,10 +56,11 @@ class BaselineManager:
             reports_df.id_proposicao == proposition_id
         ].sort_values(by="data_apresentacao")
 
-        for report in prop_reports.itertuples():
+        prop_reports_models = [Relatorio(**item) for item in prop_reports.to_dict(orient="records")]
+        for report in prop_reports_models:
             report_path = txts_dir / "relatorios" / "txts" / f"relatorio_{report.id}.txt"
-            report_text = report_path.read_text(encoding="utf-8")
-            extracted_status = self.get_amendments_status(report_text)
+            report.texto = report_path.read_text(encoding="utf-8")
+            extracted_status = self.get_amendments_status(report)
             print('status', extracted_status)
             self.update_amendments_status(amendments_map, extracted_status)
 
@@ -90,17 +92,22 @@ class BaselineManager:
     # Operações de deliberação e extração via LLM
     # ------------------------------------------------------------------
 
-    def get_amendments_status(self, report_text: str) -> dict[int, DeliberacaoEmenda]:
+    def get_amendments_status(self, report: Relatorio) -> dict[int, DeliberacaoEmenda]:
         """Extrai a deliberação final das emendas a partir do texto do relatório."""
         user_prompt = f"""Extraia a deliberação final de todas as emendas contidas no relatório legislativo abaixo:
 
         <relatorio>
-        {report_text}
+        {report.texto}
         </relatorio>"""
         response = self.llm_client.call(
             SYSTEM_PROMPT_EXTRACAO_EMENDAS_RELATORIO,
             user_prompt,
             response_format=DeliberacoesEmenda,
+            metadata={
+                "etapa": "deliberacao_relatorio",
+                "id_relatorio": int(report.id),
+                "id_emenda": -1,
+            },
         )
         return {item.num_emenda: item for item in response.deliberacoes}
 
@@ -155,6 +162,11 @@ class BaselineManager:
             SYSTEM_PROMPT_EXTRACAO_ALTERACOES_EMENDA,
             user_prompt,
             response_format=AlteracoesDispositivo,
+            metadata={
+                "etapa": "extracao_alteracoes_emenda",
+                "id_relatorio": -1,
+                "id_emenda": int(amendment.id),
+            },
         )
         return response.mudancas
 

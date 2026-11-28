@@ -1,8 +1,10 @@
+import time
+from typing import Any, Optional, Type, TypeVar
 
 from openai import OpenAI
-from typing import Any, Optional, Type, TypeVar
 from pydantic import BaseModel
-from experiments.utils import SQLiteLLMCache
+
+from experiments.utils import SQLiteStorage
 from .base import BaseLLMClient
 
 T = TypeVar("T", bound=BaseModel)
@@ -11,7 +13,7 @@ T = TypeVar("T", bound=BaseModel)
 class OpenAIClient(BaseLLMClient):
     """
     Cliente OpenAI com Structured Outputs (Pydantic),
-    configuração de geração e telemetria.
+    configuração de geração e rastreamento em SQLiteStorage.
     """
 
     def __init__(
@@ -21,13 +23,15 @@ class OpenAIClient(BaseLLMClient):
         base_url: Optional[str] = None,
         temperature: float = 0.0,
         seed: int = 42,
-        cache: SQLiteLLMCache | None = None,
-    ):
-        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        storage: Optional[SQLiteStorage] = None,
+    ) -> None:
+        sdk_client = OpenAI(api_key=api_key, base_url=base_url)
+        super().__init__(sdk_client=sdk_client, storage=storage)
+
+        self.client = sdk_client
         self.model = model
         self.temperature = temperature
         self.seed = seed
-        self.cache = cache
 
         self.call_count = 0
         self.total_prompt_tokens = 0
@@ -38,30 +42,32 @@ class OpenAIClient(BaseLLMClient):
         system_prompt: str,
         user_prompt: str,
         response_format: Optional[Type[T]] = None,
+        metadata: Optional[dict[str, Any]] = None,
+        use_cache: bool = True,
     ) -> T | str:
-        cache_key = None
-        if self.cache is not None:
-            cache_key = self.cache.build_key(
-                model=self.model,
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
+        if use_cache:
+            cached = self._get_cached_trace(
+                metadata=metadata,
                 response_format=response_format,
-                temperature=self.temperature,
-                seed=self.seed,
             )
-            cached = self.cache.get(cache_key, response_format)
             if cached is not None:
-                print("Retornando resultado do cache")
                 return cached
-
+        
+        start_time = time.perf_counter()
         self.call_count += 1
+
+        raw_response: BaseModel | str = ""
+        parsed_ok = False
+        error_msg: Optional[str] = None
+        prompt_tokens: Optional[int] = None
+        completion_tokens: Optional[int] = None
 
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
 
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "seed": self.seed,
@@ -73,33 +79,56 @@ class OpenAIClient(BaseLLMClient):
         if self.temperature:
             kwargs["temperature"] = self.temperature
 
-        res = self.client.chat.completions.parse(**kwargs)
+        try:
+            res = self.client.chat.completions.parse(**kwargs)
 
-        self._registrar_tokens(res)
+            if res.usage:
+                prompt_tokens = res.usage.prompt_tokens or 0
+                completion_tokens = res.usage.completion_tokens or 0
+                self.total_prompt_tokens += prompt_tokens
+                self.total_completion_tokens += completion_tokens
 
-        message = res.choices[0].message
+            message = res.choices[0].message
+            raw_response = message.content or ""
 
-        if message.refusal:
-            raise ValueError(f"Model refusal: {message.refusal}")
+            if message.refusal:
+                raw_response = message.refusal
+                raise ValueError(f"Model refusal: {message.refusal}")
 
-        if response_format is not None:
-            if message.parsed is None:
-                raise ValueError("O modelo não retornou uma resposta estruturada válida.")
-            result: T | str = message.parsed
-        else:
-            if message.content is None:
-                raise ValueError("O modelo retornou conteúdo vazio.")
-            result = message.content
+            if response_format is not None:
+                if message.parsed is None:
+                    raise ValueError(
+                        "O modelo não retornou uma resposta estruturada válida."
+                    )
+                result: T | str = message.parsed
+                raw_response = result
+            else:
+                if message.content is None:
+                    raise ValueError("O modelo retornou conteúdo vazio.")
+                result = message.content
 
-        if self.cache is not None and cache_key is not None:
-            self.cache.set(cache_key, self.model, result)
+            parsed_ok = True
+            return result
 
-        return result
+        except Exception as e:
+            parsed_ok = False
+            error_msg = str(e)
+            raise
 
-    def _registrar_tokens(self, completion: Any) -> None:
-        if completion.usage:
-            self.total_prompt_tokens += completion.usage.prompt_tokens or 0
-            self.total_completion_tokens += completion.usage.completion_tokens or 0
+        finally:
+            latency_ms = (time.perf_counter() - start_time) * 1000.0
+            self._save_trace(
+                model=self.model,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                raw_response=raw_response,
+                metadata=metadata,
+                parsed_ok=parsed_ok,
+                error_msg=error_msg,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                latency_ms=latency_ms,
+            )
 
     def get_metrics(self) -> dict[str, int]:
         return {
