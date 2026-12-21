@@ -236,8 +236,8 @@ def main():
     dict_paginas = get_pages_with_substitutive(paginas_com_substitutivo)
 
     processadores = {
-        #"emendas": processar_emendas,
-        #"relatorios": processar_relatorios,
+        "emendas": processar_emendas,
+        "relatorios": processar_relatorios,
         "proposicoes": processar_proposicoes,
     }
 

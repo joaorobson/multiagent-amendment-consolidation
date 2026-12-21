@@ -1,3 +1,0 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:b8d009e60f7ef5e8a40c281d6337f632ad8fa344aab15f52860a114d676e8a4f
-size 7224
