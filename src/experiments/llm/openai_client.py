@@ -21,7 +21,7 @@ class OpenAIClient(BaseLLMClient):
         model: str = "gpt-4o-mini",
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
-        temperature: float = 0.0,
+        temperature: Optional[float] = 0.0,
         seed: int = 42,
         storage: Optional[SQLiteStorage] = None,
     ) -> None:
@@ -76,7 +76,7 @@ class OpenAIClient(BaseLLMClient):
         if response_format is not None:
             kwargs["response_format"] = response_format
 
-        if self.temperature:
+        if self.temperature is not None:
             kwargs["temperature"] = self.temperature
 
         try:

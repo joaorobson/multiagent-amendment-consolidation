@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any, Optional
 import numpy as np
 import pandas as pd
 from lxml import etree
@@ -27,6 +28,9 @@ class BaselineManager:
         self.lexml_parser = lexml_parser
         self.xml_parser = etree.XMLParser(remove_blank_text=True, encoding="utf-8")
         self.ns = {"lex": "http://www.lexml.gov.br/1.0"}
+        self.last_deliberation_stats: dict[str, Any] = {}
+        self.last_execution_stats: dict[str, Any] = {}
+        self._last_change_applied: bool = False
 
     # ------------------------------------------------------------------
     # Orquestração por fase (Fase 1: Deliberação | Fase 2: Consolidação)
@@ -54,38 +58,77 @@ class BaselineManager:
 
         prop_reports = reports_df[
             reports_df.id_proposicao == proposition_id
-        ].sort_values(by="data_apresentacao")
+        ].sort_values(by="data_apresentacao").copy()
+
+        if not prop_reports.empty:
+            prop_reports["data_apresentacao"] = pd.to_datetime(
+                prop_reports["data_apresentacao"]
+            ).dt.date
 
         prop_reports_models = [Relatorio(**item) for item in prop_reports.to_dict(orient="records")]
+        reports_processed = 0
         for report in prop_reports_models:
             report_path = txts_dir / "relatorios" / "txts" / f"relatorio_{report.id}.txt"
+            if not report_path.exists():
+                print(f"Aviso [Baseline]: Relatório não encontrado: {report_path}")
+                continue
             report.texto = report_path.read_text(encoding="utf-8")
             extracted_status = self.get_amendments_status(report)
             print('status', extracted_status)
             self.update_amendments_status(amendments_map, extracted_status)
+            reports_processed += 1
 
-        approved_amendments = self.get_approved_amendments(amendments_map)
+        self.last_deliberation_stats = {
+            "reports_processed": reports_processed,
+        }
+
+        approved_amendments = sorted(
+            self.get_approved_amendments(amendments_map),
+            key=lambda a: a.numero,
+        )
         print('approved', approved_amendments)
+        loaded_amendments: list[Emenda] = []
         for amendment in approved_amendments:
             amendment_path = txts_dir / "emendas" / "txts" / f"emenda_{amendment.id}.txt"
+            if not amendment_path.exists():
+                print(f"Aviso [Baseline]: Texto da emenda não encontrado: {amendment_path}")
+                continue
             amendment.texto = amendment_path.read_text(encoding="utf-8")
+            loaded_amendments.append(amendment)
 
-        return approved_amendments
+        return loaded_amendments
 
     def apply_amendments(
         self,
         initial_xml: str,
         approved_amendments: list[Emenda],
+        tipo_norma: Optional[str] = None,
     ) -> str:
         """
         Fase 2: Aplica sequencialmente uma lista pré-computada de emendas
         aprovadas sobre um XML base.
         """
         current_xml = initial_xml
+        changes_extracted = 0
+        changes_applied = 0
+        changes_failed = 0
+
         for amendment in approved_amendments:
             changes = self.get_changes(amendment, current_xml)
+            changes_extracted += len(changes)
             for change in changes:
                 current_xml = self.apply_amendment_change(change, current_xml)
+                if self._last_change_applied:
+                    changes_applied += 1
+                else:
+                    changes_failed += 1
+
+        self.last_execution_stats = {
+            **self.last_deliberation_stats,
+            "changes_extracted": changes_extracted,
+            "changes_applied": changes_applied,
+            "changes_failed": changes_failed,
+        }
         return current_xml
 
     # ------------------------------------------------------------------
@@ -174,11 +217,12 @@ class BaselineManager:
     # Manipulação estrutural da árvore LexML XML
     # ------------------------------------------------------------------
 
-    def apply_amendment_change(self, change: AlteracaoDispositivo, xml_string: str) -> str:
+    def apply_amendment_change(self, change: AlteracaoDispositivo, xml_string: str, tipo_norma: Optional[str] = None) -> str:
         """
         Aplica uma mudança estruturada no XML LexML, convertendo `change.paragrafos_xhtml`
         em nós LexML via `lexml_parser.parse_articulacao`.
         """
+        self._last_change_applied = False
         if not change.id_lexml:
             print("Aviso [Baseline XML]: Emenda sem id_lexml definido.")
             return xml_string
@@ -241,6 +285,7 @@ class BaselineManager:
                     f"atualizado ({change.tipo.value})."
                 )
 
+            self._last_change_applied = True
             return etree.tostring(
                 tree,
                 encoding="utf-8",

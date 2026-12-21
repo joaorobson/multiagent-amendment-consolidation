@@ -75,6 +75,18 @@ def parse_args() -> argparse.Namespace:
         help="Avaliadores separados por vírgula: xmldiff,bertscore,judge",
     )
     parser.add_argument(
+        "--judge-model",
+        type=str,
+        default=os.environ.get("JUDGE_LLM_MODEL"),
+        help="Modelo dedicado para LLM-as-a-Judge (evita self-preference bias; padrão: usa --model).",
+    )
+    parser.add_argument(
+        "--judge-base-url",
+        type=str,
+        default=os.environ.get("JUDGE_OPENAI_BASE_URL"),
+        help="Base URL opcional para o modelo juiz (padrão: usa --base-url).",
+    )
+    parser.add_argument(
         "--max-deliberation-retries",
         type=int,
         default=2,
@@ -212,7 +224,21 @@ def main() -> None:
     )
 
     evaluator_names = [e.strip() for e in args.evaluators.split(",") if e.strip()]
-    evaluation_pipeline = build_evaluation_pipeline(lexml_parser, llm_client, evaluator_names)
+    if not args.fake and args.judge_model:
+        judge_storage = SQLiteStorage(
+            db_path=data_dir / "cache" / "llm_judge.sqlite",
+            run_id=f"{args.run_id}_agents_judge",
+        )
+        judge_client = OpenAIClient(
+            api_key=os.environ.get("JUDGE_OPENAI_API_KEY") or os.environ["OPENAI_API_KEY"],
+            base_url=args.judge_base_url or args.base_url,
+            model=args.judge_model,
+            storage=judge_storage,
+        )
+    else:
+        judge_client = llm_client
+
+    evaluation_pipeline = build_evaluation_pipeline(lexml_parser, judge_client, evaluator_names)
     xml_parser = etree.XMLParser(remove_blank_text=True, encoding="utf-8")
 
     for norm in normas.itertuples():

@@ -30,7 +30,12 @@ class LLMAsAJudgeEvaluator(BaseEvaluator):
         self.max_artigos_sem_chunk = max_artigos_sem_chunk
         self.chunk_size = chunk_size
 
-    def _avaliar_bloco(self, txt_chunk: str, txt_ref_chunk: str) -> dict[str, Any]:
+    def _avaliar_bloco(
+        self,
+        txt_chunk: str,
+        txt_ref_chunk: str,
+        chunk_idx: int = 0,
+    ) -> dict[str, Any]:
         user_prompt = (
             "Avalie o texto consolidado gerado comparando-o com o texto oficial de referência.\n"
             "<texto_referencia>\n"
@@ -46,7 +51,7 @@ class LLMAsAJudgeEvaluator(BaseEvaluator):
             user_prompt=user_prompt,
             response_format=AvaliacaoLLM,
             metadata={
-                "etapa": "llm_as_a_judge",
+                "etapa": f"llm_as_a_judge_chunk_{chunk_idx}",
                 "id_relatorio": -1,
                 "id_emenda": -1,
             },
@@ -80,7 +85,7 @@ class LLMAsAJudgeEvaluator(BaseEvaluator):
         todos_blocos: list[tuple[dict[str, Any], int]] = []
         blocos_divergentes: list[tuple[dict[str, Any], int]] = []
 
-        for i in range(0, len(txts), tamanho_bloco):
+        for chunk_idx, i in enumerate(range(0, len(txts), tamanho_bloco)):
             bloco_gerado = txts[i : i + tamanho_bloco]
             bloco_ref = txts_ref[i : i + tamanho_bloco]
             peso = len(bloco_gerado)
@@ -93,7 +98,7 @@ class LLMAsAJudgeEvaluator(BaseEvaluator):
             txt_chunk = "\n\n".join(t if t else "[ARTIGO AUSENTE]" for t in bloco_gerado)
             txt_ref_chunk = "\n\n".join(t if t else "[ARTIGO AUSENTE]" for t in bloco_ref)
 
-            res = self._avaliar_bloco(txt_chunk, txt_ref_chunk)
+            res = self._avaliar_bloco(txt_chunk, txt_ref_chunk, chunk_idx=chunk_idx)
             todos_blocos.append((res, peso))
             blocos_divergentes.append((res, peso))
 

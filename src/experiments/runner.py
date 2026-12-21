@@ -192,6 +192,14 @@ def evaluate_norm(
             id_proposicao=prop_id,
             mode=mode_value,
         )
+        for evaluator in eval_pipeline.evaluators:
+            eval_client = getattr(evaluator, "llm_client", None)
+            if eval_client is not None and eval_client is not manager.llm_client:
+                eval_client.set_context(
+                    urn_norma=norm_row.urn,
+                    id_proposicao=prop_id,
+                    mode=mode_value,
+                )
 
         if mode == ModoAvaliacao.STEP_BY_STEP or step_idx == 0:
             initial_xml_path = xmls_dir / f"avulso_inicial_{prop_id}.xml"
