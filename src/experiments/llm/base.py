@@ -24,7 +24,6 @@ class BaseLLMClient(ABC):
             return None
 
         full_metadata = {**self.base_metadata, **(metadata or {})}
-        print(full_metadata)
         required = ("urn_norma", "id_proposicao", "mode", "etapa")
         if not all(full_metadata.get(k) is not None for k in required):
             return None

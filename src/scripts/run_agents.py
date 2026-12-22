@@ -16,6 +16,7 @@ from experiments.lexml import LexMLParserWrapper
 from experiments.llm import FakeLLMClient, OpenAIClient
 from experiments.runner import (
     build_evaluation_pipeline,
+    build_judge_client,
     evaluate_norm,
     filter_complete_xml_norms,
     load_checkpoint,
@@ -78,13 +79,20 @@ def parse_args() -> argparse.Namespace:
         "--judge-model",
         type=str,
         default=os.environ.get("JUDGE_LLM_MODEL"),
-        help="Modelo dedicado para LLM-as-a-Judge (evita self-preference bias; padrão: usa --model).",
+        help="Modelo dedicado para LLM-as-a-Judge (ex.: gemini-2.5-pro; padrão: usa --model).",
+    )
+    parser.add_argument(
+        "--judge-provider",
+        type=str,
+        choices=["auto", "openai", "gemini"],
+        default=os.environ.get("JUDGE_LLM_PROVIDER", "auto"),
+        help="Provedor do modelo juiz: auto (detecta gemini*), openai ou gemini.",
     )
     parser.add_argument(
         "--judge-base-url",
         type=str,
         default=os.environ.get("JUDGE_OPENAI_BASE_URL"),
-        help="Base URL opcional para o modelo juiz (padrão: usa --base-url).",
+        help="Base URL opcional para o modelo juiz OpenAI-compatible (padrão: usa --base-url).",
     )
     parser.add_argument(
         "--max-deliberation-retries",
@@ -229,11 +237,13 @@ def main() -> None:
             db_path=data_dir / "cache" / "llm_judge.sqlite",
             run_id=f"{args.run_id}_agents_judge",
         )
-        judge_client = OpenAIClient(
-            api_key=os.environ.get("JUDGE_OPENAI_API_KEY") or os.environ["OPENAI_API_KEY"],
-            base_url=args.judge_base_url or args.base_url,
-            model=args.judge_model,
-            storage=judge_storage,
+        judge_client = build_judge_client(
+            judge_model=args.judge_model,
+            judge_provider=args.judge_provider,
+            judge_base_url=args.judge_base_url,
+            fallback_base_url=args.base_url,
+            judge_storage=judge_storage,
+            fallback_client=llm_client,
         )
     else:
         judge_client = llm_client

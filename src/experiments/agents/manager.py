@@ -8,6 +8,7 @@ from experiments.agents.deliberation_graph import build_deliberation_graph
 from experiments.lexml import LexMLParserWrapper, LexMLTreeEditor
 from experiments.llm import BaseLLMClient
 from experiments.llm.prompts import SYSTEM_PROMPT_EXTRACAO_ALTERACOES_VETO
+from experiments.utils import AmendmentCatalog
 from models import (
     AlteracoesDispositivo,
     DeliberacaoEmenda,
@@ -62,6 +63,8 @@ class MultiAgentManager:
         self.consolidation_graph = build_consolidation_graph(llm_client, lexml_parser)
 
         self.last_deliberation_stats: dict[str, Any] = {}
+        self.deliberation_stats_by_prop: dict[int, dict[str, Any]] = {}
+        self.deliberations_by_prop: dict[int, dict[str, Any]] = {}
         self.last_execution_stats: dict[str, Any] = {}
         self.last_audit_log: list[dict[str, Any]] = []
 
@@ -76,14 +79,9 @@ class MultiAgentManager:
         reports_df: pd.DataFrame,
         txts_dir: Path,
     ) -> list[Emenda]:
-        prop_amendments_df = amendments_df[
-            amendments_df.id_proposicao == proposition_id
-        ].replace({np.nan: None})
-        amendments_map = {
-            int(item["numero"]): Emenda(**item)
-            for item in prop_amendments_df.to_dict(orient="records")
-        }
-        expected_numbers = sorted(amendments_map.keys())
+        prop_amendments_df = amendments_df[amendments_df.id_proposicao == proposition_id]
+        catalog = AmendmentCatalog(prop_amendments_df)
+        expected_numbers = catalog.expected_regular_numbers
 
         prop_reports = reports_df[
             reports_df.id_proposicao == proposition_id
@@ -99,12 +97,15 @@ class MultiAgentManager:
         ]
 
         total_revisions = 0
+        reports_processed = 0
+        reports_missing_txt = 0
         delib_audit: list[dict[str, Any]] = []
 
         for report in prop_reports_models:
             report_path = txts_dir / "relatorios" / "txts" / f"relatorio_{report.id}.txt"
             if not report_path.exists():
                 print(f"Aviso [Agentes]: Relatório não encontrado: {report_path}")
+                reports_missing_txt += 1
                 continue
             report.texto = report_path.read_text(encoding="utf-8")
 
@@ -123,39 +124,35 @@ class MultiAgentManager:
             )
             total_revisions += final_state.get("revisions_count", 0)
             delib_audit.extend(final_state.get("audit_log", []))
+            catalog.apply_report_deliberations(report, final_state.get("deliberacoes", []))
+            reports_processed += 1
 
-            extracted_status: dict[int, DeliberacaoEmenda] = {
-                item.num_emenda: item for item in final_state.get("deliberacoes", [])
-            }
-            for amendment_num, deliberation in extracted_status.items():
-                if amendment_num in amendments_map:
-                    amendments_map[amendment_num].deliberacao = deliberation
-
-        self.last_deliberation_stats = {
-            "reports_processed": len(prop_reports_models),
-            "deliberation_revisions": total_revisions,
-        }
-        self.last_audit_log = delib_audit
-
-        approved = sorted(
-            [
-                amendment
-                for amendment in amendments_map.values()
-                if amendment.deliberacao
-                and amendment.deliberacao.status
-                in (StatusEmenda.APROVADA, StatusEmenda.APROVADA_PARCIALMENTE)
-            ],
-            key=lambda a: a.numero,
-        )
-
+        approved = catalog.get_approved_amendments()
         loaded_amendments: list[Emenda] = []
+        missing_amendments_txt: list[int] = []
         for amendment in approved:
             amendment_path = txts_dir / "emendas" / "txts" / f"emenda_{amendment.id}.txt"
             if not amendment_path.exists():
                 print(f"Aviso [Agentes]: Texto da emenda não encontrado: {amendment_path}")
+                missing_amendments_txt.append(int(amendment.id))
                 continue
             amendment.texto = amendment_path.read_text(encoding="utf-8")
             loaded_amendments.append(amendment)
+
+        delib_stats, deliberation_record = catalog.build_summary(
+            proposition_id=int(proposition_id),
+            reports_total=len(prop_reports_models),
+            reports_processed=reports_processed,
+            reports_missing_txt=reports_missing_txt,
+            approved_amendments=approved,
+            loaded_amendments=loaded_amendments,
+            missing_amendments_txt=missing_amendments_txt,
+            extra_stats={"deliberation_revisions": total_revisions},
+        )
+        self.last_deliberation_stats = delib_stats
+        self.deliberation_stats_by_prop[int(proposition_id)] = delib_stats
+        self.deliberations_by_prop[int(proposition_id)] = deliberation_record
+        self.last_audit_log = delib_audit
 
         return loaded_amendments
 

@@ -10,6 +10,7 @@ from experiments.llm.prompts import (
     SYSTEM_PROMPT_EXTRACAO_EMENDAS_RELATORIO,
     SYSTEM_PROMPT_EXTRACAO_ALTERACOES_VETO
 )
+from experiments.utils import AmendmentCatalog
 from models import (
     DeliberacaoEmenda,
     DeliberacoesEmenda,
@@ -29,8 +30,11 @@ class BaselineManager:
         self.xml_parser = etree.XMLParser(remove_blank_text=True, encoding="utf-8")
         self.ns = {"lex": "http://www.lexml.gov.br/1.0"}
         self.last_deliberation_stats: dict[str, Any] = {}
+        self.deliberation_stats_by_prop: dict[int, dict[str, Any]] = {}
+        self.deliberations_by_prop: dict[int, dict[str, Any]] = {}
         self.last_execution_stats: dict[str, Any] = {}
         self._last_change_applied: bool = False
+        self._last_change_error: Optional[str] = None
 
     # ------------------------------------------------------------------
     # Orquestração por fase (Fase 1: Deliberação | Fase 2: Consolidação)
@@ -47,14 +51,8 @@ class BaselineManager:
         Fase 1: Extrai deliberações dos relatórios de uma proposição e retorna
         as emendas aprovadas com texto e deliberação preenchidos.
         """
-        prop_amendments_df = amendments_df[
-            amendments_df.id_proposicao == proposition_id
-        ].replace({np.nan: None})
-        amendments_map = {
-            item["numero"]: Emenda(**item)
-            for item in prop_amendments_df.to_dict(orient="records")
-        }
-        print("map", amendments_map)
+        prop_amendments_df = amendments_df[amendments_df.id_proposicao == proposition_id]
+        catalog = AmendmentCatalog(prop_amendments_df)
 
         prop_reports = reports_df[
             reports_df.id_proposicao == proposition_id
@@ -67,35 +65,48 @@ class BaselineManager:
 
         prop_reports_models = [Relatorio(**item) for item in prop_reports.to_dict(orient="records")]
         reports_processed = 0
+        reports_missing_txt = 0
         for report in prop_reports_models:
             report_path = txts_dir / "relatorios" / "txts" / f"relatorio_{report.id}.txt"
             if not report_path.exists():
                 print(f"Aviso [Baseline]: Relatório não encontrado: {report_path}")
+                reports_missing_txt += 1
                 continue
             report.texto = report_path.read_text(encoding="utf-8")
-            extracted_status = self.get_amendments_status(report)
-            print('status', extracted_status)
-            self.update_amendments_status(amendments_map, extracted_status)
+            extracted_delibs = self.get_amendments_deliberations(report)
+            catalog.apply_report_deliberations(report, extracted_delibs)
             reports_processed += 1
 
-        self.last_deliberation_stats = {
-            "reports_processed": reports_processed,
-        }
-
-        approved_amendments = sorted(
-            self.get_approved_amendments(amendments_map),
-            key=lambda a: a.numero,
-        )
-        print('approved', approved_amendments)
+        approved_amendments = catalog.get_approved_amendments()
         loaded_amendments: list[Emenda] = []
+        missing_amendments_txt: list[int] = []
         for amendment in approved_amendments:
             amendment_path = txts_dir / "emendas" / "txts" / f"emenda_{amendment.id}.txt"
             if not amendment_path.exists():
                 print(f"Aviso [Baseline]: Texto da emenda não encontrado: {amendment_path}")
+                missing_amendments_txt.append(int(amendment.id))
                 continue
             amendment.texto = amendment_path.read_text(encoding="utf-8")
             loaded_amendments.append(amendment)
 
+        delib_stats, deliberation_record = catalog.build_summary(
+            proposition_id=int(proposition_id),
+            reports_total=len(prop_reports_models),
+            reports_processed=reports_processed,
+            reports_missing_txt=reports_missing_txt,
+            approved_amendments=approved_amendments,
+            loaded_amendments=loaded_amendments,
+            missing_amendments_txt=missing_amendments_txt,
+        )
+        self.last_deliberation_stats = delib_stats
+        self.deliberation_stats_by_prop[int(proposition_id)] = delib_stats
+        self.deliberations_by_prop[int(proposition_id)] = deliberation_record
+
+        print(
+            f"[Baseline] Proposição {proposition_id}: {reports_processed}/{len(prop_reports_models)} "
+            f"relatório(s) processado(s), {len(loaded_amendments)} emenda(s) aprovada(s) carregada(s) "
+            f"(catálogo: {len(catalog.by_id)} emendas)."
+        )
         return loaded_amendments
 
     def apply_amendments(
@@ -112,22 +123,39 @@ class BaselineManager:
         changes_extracted = 0
         changes_applied = 0
         changes_failed = 0
+        change_failures: list[dict[str, Any]] = []
 
         for amendment in approved_amendments:
             changes = self.get_changes(amendment, current_xml)
             changes_extracted += len(changes)
             for change in changes:
-                current_xml = self.apply_amendment_change(change, current_xml)
+                current_xml = self.apply_amendment_change(change, current_xml, tipo_norma=tipo_norma)
                 if self._last_change_applied:
                     changes_applied += 1
                 else:
                     changes_failed += 1
+                    change_failures.append(
+                        {
+                            "id_emenda": int(amendment.id),
+                            "numero_emenda": int(amendment.numero),
+                            "tipo": change.tipo.value if hasattr(change.tipo, "value") else str(change.tipo),
+                            "id_lexml": change.id_lexml,
+                            "motivo": self._last_change_error or "erro_desconhecido",
+                        }
+                    )
 
+        prop_id = approved_amendments[0].id_proposicao if approved_amendments else None
+        delib_stats = (
+            self.deliberation_stats_by_prop.get(int(prop_id), {})
+            if prop_id is not None
+            else self.last_deliberation_stats
+        )
         self.last_execution_stats = {
-            **self.last_deliberation_stats,
+            "reports_processed": delib_stats.get("reports_processed", 0),
             "changes_extracted": changes_extracted,
             "changes_applied": changes_applied,
             "changes_failed": changes_failed,
+            "change_failures": change_failures,
         }
         return current_xml
 
@@ -135,8 +163,8 @@ class BaselineManager:
     # Operações de deliberação e extração via LLM
     # ------------------------------------------------------------------
 
-    def get_amendments_status(self, report: Relatorio) -> dict[int, DeliberacaoEmenda]:
-        """Extrai a deliberação final das emendas a partir do texto do relatório."""
+    def get_amendments_deliberations(self, report: Relatorio) -> list[DeliberacaoEmenda]:
+        """Extrai a lista bruta de deliberações de emendas a partir do texto do relatório."""
         user_prompt = f"""Extraia a deliberação final de todas as emendas contidas no relatório legislativo abaixo:
 
         <relatorio>
@@ -152,7 +180,11 @@ class BaselineManager:
                 "id_emenda": -1,
             },
         )
-        return {item.num_emenda: item for item in response.deliberacoes}
+        return list(response.deliberacoes)
+
+    def get_amendments_status(self, report: Relatorio) -> dict[int, DeliberacaoEmenda]:
+        """Extrai a deliberação final das emendas mapeada por número (compatibilidade)."""
+        return {item.num_emenda: item for item in self.get_amendments_deliberations(report)}
 
     def update_amendments_status(
         self,
@@ -223,7 +255,9 @@ class BaselineManager:
         em nós LexML via `lexml_parser.parse_articulacao`.
         """
         self._last_change_applied = False
+        self._last_change_error = None
         if not change.id_lexml:
+            self._last_change_error = "id_lexml_vazio"
             print("Aviso [Baseline XML]: Emenda sem id_lexml definido.")
             return xml_string
 
@@ -232,12 +266,14 @@ class BaselineManager:
 
             target_elements = tree.xpath("//*[@id=$target_id]", target_id=change.id_lexml)
             if not target_elements:
+                self._last_change_error = f"id_nao_encontrado:{change.id_lexml}"
                 print(f"Aviso [Baseline XML]: Elemento com id '{change.id_lexml}' não encontrado.")
                 return xml_string
 
             target = target_elements[0]
             parent = target.getparent()
             if parent is None:
+                self._last_change_error = f"elemento_sem_pai:{change.id_lexml}"
                 print(f"Aviso [Baseline XML]: Elemento '{change.id_lexml}' não possui nó pai.")
                 return xml_string
 
@@ -248,11 +284,13 @@ class BaselineManager:
                 print(f"Sucesso [Baseline]: Dispositivo {target_tag} ({change.id_lexml}) suprimido.")
             else:
                 if not change.paragrafos_xhtml:
+                    self._last_change_error = f"paragrafos_xhtml_vazio:{change.id_lexml}"
                     print(f"Aviso [Baseline XML]: paragrafos_xhtml vazio para {change.id_lexml}.")
                     return xml_string
 
                 change_xml = self.lexml_parser.parse_articulacao(change.paragrafos_xhtml)
                 if not change_xml or not change_xml.strip():
+                    self._last_change_error = f"parse_articulacao_vazio:{change.id_lexml}"
                     print(f"Aviso [Baseline XML]: parse_articulacao retornou vazio para {change.id_lexml}.")
                     return xml_string
 
@@ -260,6 +298,7 @@ class BaselineManager:
                 new_nodes = list(fragment_root)
 
                 if not new_nodes:
+                    self._last_change_error = f"fragmento_sem_nos:{change.id_lexml}"
                     print(f"Aviso [Baseline XML]: Nenhum nó encontrado no fragmento XML para {change.id_lexml}.")
                     return xml_string
 
@@ -294,6 +333,7 @@ class BaselineManager:
             ).decode("utf-8")
 
         except Exception as e:
+            self._last_change_error = f"excecao:{type(e).__name__}:{e}"
             print(f"Erro crítico [Baseline XML] ao processar o XML: {e}")
             return xml_string
 
