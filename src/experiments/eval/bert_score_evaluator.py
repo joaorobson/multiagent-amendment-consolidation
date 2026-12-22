@@ -12,6 +12,7 @@ class BERTScoreEvaluator(BaseEvaluator):
         lexml_parser,
         name,
         model_type: str = "Itau-Unibanco/NorBERTo-large",
+        num_layers: int = 28,
         batch_size: int = 4
     ):
         """
@@ -35,7 +36,8 @@ class BERTScoreEvaluator(BaseEvaluator):
             model_type=model_type,
             device=self.device,
             lang="pt",
-            num_layers=28
+            num_layers=num_layers,
+            use_fast_tokenizer=True,
         )
 
     def eval(

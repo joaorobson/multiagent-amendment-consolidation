@@ -116,7 +116,7 @@ def build_evaluation_pipeline(
     if "bertscore" in normalized:
         from experiments.eval.bert_score_evaluator import BERTScoreEvaluator
 
-        evaluators.append(BERTScoreEvaluator(lexml_parser, "BERTScore"))
+        evaluators.append(BERTScoreEvaluator(lexml_parser, "BERTScore", "amadeusai/modernJabuticaBERT-large-8k"))
     if "judge" in normalized or "llm-as-a-judge" in normalized:
         evaluators.append(LLMAsAJudgeEvaluator("LLM-as-a-judge", llm_client, lexml_parser))
 
