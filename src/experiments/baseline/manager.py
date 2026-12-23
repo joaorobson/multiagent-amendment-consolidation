@@ -1,9 +1,8 @@
 from pathlib import Path
 from typing import Any, Optional
-import numpy as np
 import pandas as pd
-from lxml import etree
 
+from experiments.lexml import LexMLTreeEditor
 from experiments.llm import FakeLLMClient
 from experiments.llm.prompts import (
     SYSTEM_PROMPT_EXTRACAO_ALTERACOES_EMENDA,
@@ -18,7 +17,6 @@ from models import (
     AlteracaoDispositivo,
     AlteracoesDispositivo,
     StatusEmenda,
-    TipoAlteracao,
     Relatorio
 )
 
@@ -27,8 +25,7 @@ class BaselineManager:
     def __init__(self, llm_client, lexml_parser):
         self.llm_client = llm_client
         self.lexml_parser = lexml_parser
-        self.xml_parser = etree.XMLParser(remove_blank_text=True, encoding="utf-8")
-        self.ns = {"lex": "http://www.lexml.gov.br/1.0"}
+        self.tree_editor = LexMLTreeEditor(lexml_parser)
         self.last_deliberation_stats: dict[str, Any] = {}
         self.deliberation_stats_by_prop: dict[int, dict[str, Any]] = {}
         self.deliberations_by_prop: dict[int, dict[str, Any]] = {}
@@ -251,98 +248,29 @@ class BaselineManager:
 
     def apply_amendment_change(self, change: AlteracaoDispositivo, xml_string: str, tipo_norma: Optional[str] = None) -> str:
         """
-        Aplica uma mudança estruturada no XML LexML, convertendo `change.paragrafos_xhtml`
-        em nós LexML via `lexml_parser.parse_articulacao`.
+        Aplica uma mudança estruturada no XML LexML usando o mesmo `LexMLTreeEditor`
+        da arquitetura multiagente em modo permissivo (`strict_hierarchy=False`) e
+        tentativa única (sem agente corretor), garantindo paridade de engenharia.
         """
         self._last_change_applied = False
         self._last_change_error = None
-        if not change.id_lexml:
-            self._last_change_error = "id_lexml_vazio"
-            print("Aviso [Baseline XML]: Emenda sem id_lexml definido.")
-            return xml_string
 
-        try:
-            tree = etree.fromstring(xml_string.encode("utf-8"), parser=self.xml_parser)
-
-            target_elements = tree.xpath("//*[@id=$target_id]", target_id=change.id_lexml)
-            if not target_elements:
-                self._last_change_error = f"id_nao_encontrado:{change.id_lexml}"
-                print(f"Aviso [Baseline XML]: Elemento com id '{change.id_lexml}' não encontrado.")
-                return xml_string
-
-            target = target_elements[0]
-            parent = target.getparent()
-            if parent is None:
-                self._last_change_error = f"elemento_sem_pai:{change.id_lexml}"
-                print(f"Aviso [Baseline XML]: Elemento '{change.id_lexml}' não possui nó pai.")
-                return xml_string
-
-            target_tag = etree.QName(target).localname
-
-            if change.tipo == TipoAlteracao.SUPRESSIVA:
-                parent.remove(target)
-                print(f"Sucesso [Baseline]: Dispositivo {target_tag} ({change.id_lexml}) suprimido.")
-            else:
-                if not change.paragrafos_xhtml:
-                    self._last_change_error = f"paragrafos_xhtml_vazio:{change.id_lexml}"
-                    print(f"Aviso [Baseline XML]: paragrafos_xhtml vazio para {change.id_lexml}.")
-                    return xml_string
-
-                change_xml = self.lexml_parser.parse_articulacao(change.paragrafos_xhtml)
-                if not change_xml or not change_xml.strip():
-                    self._last_change_error = f"parse_articulacao_vazio:{change.id_lexml}"
-                    print(f"Aviso [Baseline XML]: parse_articulacao retornou vazio para {change.id_lexml}.")
-                    return xml_string
-
-                fragment_root = etree.fromstring(change_xml.encode("utf-8"), parser=self.xml_parser)
-                new_nodes = list(fragment_root)
-
-                if not new_nodes:
-                    self._last_change_error = f"fragmento_sem_nos:{change.id_lexml}"
-                    print(f"Aviso [Baseline XML]: Nenhum nó encontrado no fragmento XML para {change.id_lexml}.")
-                    return xml_string
-
-                parent_id = parent.get("id")
-                if parent_id:
-                    for node in new_nodes:
-                        self._prefix_fragment_ids(node, parent_id)
-
-                if change.tipo == TipoAlteracao.MODIFICATIVA:
-                    target_idx = parent.index(target)
-                    parent.remove(target)
-                    for offset, new_node in enumerate(new_nodes):
-                        parent.insert(target_idx + offset, new_node)
-
-                elif change.tipo == TipoAlteracao.ADITIVA:
-                    anchor = target
-                    for new_node in new_nodes:
-                        anchor.addnext(new_node)
-                        anchor = new_node
-
-                print(
-                    f"Sucesso [Baseline]: Dispositivo {target_tag} ({change.id_lexml}) "
-                    f"atualizado ({change.tipo.value})."
-                )
-
+        res = self.tree_editor.apply_change(
+            change,
+            xml_string,
+            strict_hierarchy=False,
+        )
+        if res.success:
             self._last_change_applied = True
-            return etree.tostring(
-                tree,
-                encoding="utf-8",
-                xml_declaration=True,
-                pretty_print=True,
-            ).decode("utf-8")
+            print(
+                f"Sucesso [Baseline]: Dispositivo ({change.id_lexml}) "
+                f"atualizado ({change.tipo.value})."
+            )
+            return res.xml
 
-        except Exception as e:
-            self._last_change_error = f"excecao:{type(e).__name__}:{e}"
-            print(f"Erro crítico [Baseline XML] ao processar o XML: {e}")
-            return xml_string
-
-    def _prefix_fragment_ids(self, fragment: etree._Element, parent_id: str) -> None:
-        """
-        Ajusta os IDs gerados isoladamente pelo parseArticulacao (ex.: 'inc6', 'par1u')
-        para herdarem o prefixo do dispositivo pai no XML original (ex.: 'art6_cpt_inc6').
-        """
-        for element in fragment.iter():
-            current_id = element.get("id")
-            if current_id and not current_id.startswith(parent_id):
-                element.set("id", f"{parent_id}_{current_id}")
+        self._last_change_error = f"{res.error_code}:{res.error_message}"
+        print(
+            f"Aviso [Baseline XML]: Falha ({res.error_code}) em '{change.id_lexml}': "
+            f"{res.error_message}"
+        )
+        return xml_string
